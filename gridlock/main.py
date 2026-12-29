@@ -12,7 +12,7 @@ from typing import Any
 
 from gridlock.models import Capability, Job, JobStatus, ProgressUpdate, Worker, WorkerStatus
 from gridlock import redis_backend as rb
-from gridlock.matcher import MatchResult
+from gridlock.matcher import MatchResult, find_best_matches
 
 HEARTBEAT_INTERVAL_SECONDS = int(os.getenv("GRIDLOCK_HEARTBEAT_INTERVAL", "10"))
 
@@ -159,10 +159,15 @@ async def dispatch_job(job_id: str, request: DispatchJobRequest) -> Job:
 
     worker_id = request.worker_id
     if worker_id is None:
-        result = rb.auto_dispatch()
-        if result is None:
+        available_workers = [w for w in rb.list_workers() if w.status == WorkerStatus.AVAILABLE]
+        matches = find_best_matches(job, available_workers, min_score=0.0)
+        dispatched = None
+        for match in matches:
+            dispatched = rb.dispatch_job(job_id, match.worker_id)
+            if dispatched is not None:
+                break
+        if dispatched is None:
             raise HTTPException(status_code=409, detail="No available matching workers found")
-        dispatched = rb.get_job(result["job_id"])
     else:
         dispatched = rb.dispatch_job(job_id, worker_id)
         if dispatched is None:

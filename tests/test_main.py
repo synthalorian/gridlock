@@ -504,6 +504,62 @@ class TestDispatchLifecycle:
         assert data["status"] == "running"
         assert data["worker_id"] == "worker-gpu"
 
+    def test_dispatch_auto_match_targets_requested_job(self):
+        client.post(
+            "/workers",
+            json={
+                "id": "worker-gpu",
+                "capabilities": [{"name": "gpu", "value": "nvidia-a100"}],
+            },
+        )
+        high_resp = client.post(
+            "/jobs",
+            json={
+                "name": "high-priority",
+                "priority": 90,
+                "required_capabilities": [{"name": "gpu", "value": "nvidia-a100"}],
+            },
+        )
+        low_resp = client.post(
+            "/jobs",
+            json={
+                "name": "low-priority",
+                "priority": 1,
+                "required_capabilities": [{"name": "gpu", "value": "nvidia-a100"}],
+            },
+        )
+        high_id = high_resp.json()["id"]
+        low_id = low_resp.json()["id"]
+
+        response = client.post(f"/jobs/{low_id}/dispatch", json={})
+        assert response.status_code == 200
+        data = response.json()
+        assert data["id"] == low_id
+        assert data["status"] == "running"
+        assert data["worker_id"] == "worker-gpu"
+
+        assert client.get(f"/jobs/{high_id}").json()["status"] == "pending"
+        assert client.get(f"/jobs/{low_id}").json()["status"] == "running"
+
+    def test_dispatch_auto_match_does_not_dispatch_other_job_when_unmatched(self):
+        client.post("/workers", json={"id": "worker-cpu"})
+        other_resp = client.post("/jobs", json={"name": "cpu-job"})
+        gpu_resp = client.post(
+            "/jobs",
+            json={
+                "name": "gpu-job",
+                "priority": 100,
+                "required_capabilities": [{"name": "gpu", "value": "nvidia-a100"}],
+            },
+        )
+        other_id = other_resp.json()["id"]
+        gpu_id = gpu_resp.json()["id"]
+
+        response = client.post(f"/jobs/{gpu_id}/dispatch", json={})
+        assert response.status_code == 409
+        assert client.get(f"/jobs/{gpu_id}").json()["status"] == "pending"
+        assert client.get(f"/jobs/{other_id}").json()["status"] == "pending"
+
     def test_dispatch_job_not_found(self):
         response = client.post("/jobs/nonexistent/dispatch", json={"worker_id": "worker-1"})
         assert response.status_code == 404
