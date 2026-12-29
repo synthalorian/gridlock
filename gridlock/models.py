@@ -7,6 +7,12 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator
 
 
+def _ensure_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 class JobStatus(str, Enum):
     """Job lifecycle states."""
 
@@ -82,6 +88,11 @@ class Worker(BaseModel):
 
     model_config = {"json_schema_extra": {"examples": [{"id": "worker-1", "capabilities": [{"name": "gpu", "value": "nvidia-a100", "operator": "eq"}], "status": "available"}]}}
 
+    @field_validator("last_heartbeat")
+    @classmethod
+    def _last_heartbeat_tz_aware(cls, v: datetime) -> datetime:
+        return _ensure_utc(v)
+
 
 class ProgressUpdate(BaseModel):
     """A real-time progress update for a running job."""
@@ -118,6 +129,11 @@ class Job(BaseModel):
     errors: list[str] = Field(default_factory=list, description="History of error messages from failed attempts")
 
     model_config = {"json_schema_extra": {"examples": [{"id": "job-1", "name": "train-model", "payload": {"epochs": 10}, "required_capabilities": [{"name": "gpu", "value": "1", "operator": "gte"}], "priority": 50}]}}
+
+    @field_validator("created_at", "started_at", "completed_at", "next_retry_at")
+    @classmethod
+    def _datetimes_tz_aware(cls, v: datetime | None) -> datetime | None:
+        return _ensure_utc(v) if v is not None else None
 
     def can_run_on(self, worker: Worker) -> bool:
         """Check if this job can be executed by the given worker."""

@@ -247,6 +247,31 @@ class TestDispatchRetryTiming:
         assert result is not None
         assert result.id == "job-ready"
 
+    def test_naive_next_retry_at_compared_as_utc(self):
+        from datetime import datetime
+
+        rb.create_worker(Worker(id="worker-1"))
+        rb.create_job(Job(
+            id="job-past",
+            name="past",
+            priority=10,
+            next_retry_at=datetime(2020, 1, 1),
+        ))
+        rb.create_job(Job(
+            id="job-future",
+            name="future",
+            priority=20,
+            next_retry_at=datetime(2999, 1, 1),
+        ))
+
+        assert rb.process_retries() == ["job-past"]
+        next_job = rb.get_next_dispatchable_job()
+        assert next_job is not None and next_job.id == "job-past"
+        assert rb.dispatch_job("job-future", "worker-1") is None
+        dispatched = rb.dispatch_job("job-past", "worker-1")
+        assert dispatched is not None
+        assert dispatched.status == JobStatus.RUNNING
+
 
 class TestDeadLetterQueue:
     """Dead letter queue tests."""

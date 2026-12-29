@@ -267,6 +267,30 @@ class TestHealthCheck:
         affected = rb.check_and_mark_stale_workers(timeout_seconds=30)
         assert affected == []
 
+    def test_naive_heartbeat_does_not_crash_stale_checks_or_health_api(self):
+        from datetime import datetime
+        from fastapi.testclient import TestClient
+        from gridlock.main import app
+
+        rb.create_worker(Worker(id="worker-old", last_heartbeat=datetime(2020, 1, 1)))
+        rb.create_worker(Worker(id="worker-future", last_heartbeat=datetime(2999, 1, 1)))
+
+        stale_ids = [w.id for w in rb.get_stale_workers(timeout_seconds=30)]
+        assert stale_ids == ["worker-old"]
+
+        client = TestClient(app)
+        response = client.get("/health/workers")
+        assert response.status_code == 200
+        assert response.json()["healthy"] == 1
+        assert response.json()["unhealthy"] == 1
+
+        check = client.post("/health/check")
+        assert check.status_code == 200
+        assert check.json() == {"stale_workers_marked_offline": ["worker-old"], "count": 1}
+        assert rb.get_worker("worker-old").status == WorkerStatus.OFFLINE
+        assert rb.get_worker("worker-old").last_heartbeat.tzinfo is not None
+        assert rb.get_worker("worker-future").status == WorkerStatus.AVAILABLE
+
 
 class TestCleanup:
     """Cleanup helpers."""
