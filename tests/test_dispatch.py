@@ -416,3 +416,57 @@ class TestReleaseWorker:
 
     def test_release_worker_not_found(self):
         assert rb._release_worker("nonexistent") is None
+
+    def test_complete_orphaned_job_keeps_offline_worker_offline(self):
+        rb.create_worker(Worker(id="worker-1"))
+        rb.create_job(Job(id="job-1", name="train"))
+        rb.dispatch_job("job-1", "worker-1")
+        rb.mark_worker_offline("worker-1")
+
+        rb.complete_job("job-1")
+        worker = rb.get_worker("worker-1")
+        assert worker.status == WorkerStatus.OFFLINE
+        assert worker.current_job_id is None
+
+    def test_fail_orphaned_job_keeps_offline_worker_offline(self):
+        rb.create_worker(Worker(id="worker-1"))
+        rb.create_job(Job(id="job-1", name="train", max_retries=1))
+        rb.dispatch_job("job-1", "worker-1")
+        rb.mark_worker_offline("worker-1")
+
+        rb.fail_job("job-1", error="lost heartbeat")
+        worker = rb.get_worker("worker-1")
+        assert worker.status == WorkerStatus.OFFLINE
+        assert rb.auto_dispatch() is None
+
+    def test_cancel_orphaned_job_keeps_offline_worker_offline(self):
+        rb.create_worker(Worker(id="worker-1"))
+        rb.create_job(Job(id="job-1", name="train"))
+        rb.dispatch_job("job-1", "worker-1")
+        rb.mark_worker_offline("worker-1")
+
+        rb.cancel_job("job-1")
+        worker = rb.get_worker("worker-1")
+        assert worker.status == WorkerStatus.OFFLINE
+
+    def test_finishing_old_job_preserves_new_job_lease(self):
+        rb.create_worker(Worker(id="worker-1"))
+        rb.create_job(Job(id="job-1", name="first"))
+        rb.create_job(Job(id="job-2", name="second"))
+        rb.create_job(Job(id="job-3", name="third"))
+
+        rb.dispatch_job("job-1", "worker-1")
+        rb.mark_worker_offline("worker-1")
+        recovered = rb.get_worker("worker-1")
+        recovered.status = WorkerStatus.AVAILABLE
+        rb.update_worker(recovered)
+
+        rb.dispatch_job("job-2", "worker-1")
+        rb.complete_job("job-1")
+
+        worker = rb.get_worker("worker-1")
+        assert worker.status == WorkerStatus.BUSY
+        assert worker.current_job_id == "job-2"
+        assert rb.get_job("job-2").status == JobStatus.RUNNING
+        assert rb.auto_dispatch() is None
+        assert rb.get_job("job-3").status == JobStatus.PENDING

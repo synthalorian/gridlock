@@ -355,7 +355,7 @@ def complete_job(job_id: str, result: dict[str, Any] | None = None) -> Job | Non
     update_job(job)
 
     if job.worker_id:
-        _release_worker(job.worker_id)
+        _release_worker(job.worker_id, job_id=job.id)
 
     return job
 
@@ -377,7 +377,7 @@ def fail_job(job_id: str, error: str | None = None) -> Job | None:
     error_msg = error or "Unknown error"
 
     if job.worker_id:
-        _release_worker(job.worker_id)
+        _release_worker(job.worker_id, job_id=job.id)
 
     if job.retry_count < job.max_retries:
         job.retry_count += 1
@@ -420,17 +420,20 @@ def cancel_job(job_id: str) -> Job | None:
     update_job(job)
 
     if was_running and job.worker_id:
-        _release_worker(job.worker_id)
+        _release_worker(job.worker_id, job_id=job.id)
 
     return job
 
 
-def _release_worker(worker_id: str) -> Worker | None:
-    """Mark a worker as available and clear its current job assignment."""
+def _release_worker(worker_id: str, job_id: str | None = None) -> Worker | None:
+    """Release a worker's job assignment without overriding offline or newer leases."""
     worker = get_worker(worker_id)
     if worker is None:
         return None
-    worker.status = WorkerStatus.AVAILABLE
+    if job_id is not None and worker.current_job_id is not None and worker.current_job_id != job_id:
+        return worker
+    if worker.status != WorkerStatus.OFFLINE:
+        worker.status = WorkerStatus.AVAILABLE
     worker.current_job_id = None
     return update_worker(worker)
 
