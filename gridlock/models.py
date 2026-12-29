@@ -121,11 +121,7 @@ class Job(BaseModel):
 
     def can_run_on(self, worker: Worker) -> bool:
         """Check if this job can be executed by the given worker."""
-        worker_caps = {cap.name: cap for cap in worker.capabilities}
         for req in self.required_capabilities:
-            worker_cap = worker_caps.get(req.name)
-            if worker_cap is None:
-                return False
-            if not worker_cap.matches(req):
+            if not any(cap.matches(req) for cap in worker.capabilities):
                 return False
         return True

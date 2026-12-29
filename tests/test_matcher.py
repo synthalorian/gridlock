@@ -237,6 +237,38 @@ class TestScoreJobWorkerMatch:
         result = score_job_worker_match(job, worker)
         assert result.score <= 2.0
 
+    def test_repeated_requirement_names_score_averages_each_requirement(self):
+        req_low = Capability(name="memory", value="16", operator="gte")
+        req_high = Capability(name="memory", value="128", operator="lte")
+        job = Job(id="j1", name="train", required_capabilities=[req_low, req_high])
+        worker = Worker(id="w1", capabilities=[Capability(name="memory", value="64")])
+
+        result = score_job_worker_match(job, worker)
+        expected = (
+            _score_capability_match(worker.capabilities[0], req_low)
+            + _score_capability_match(worker.capabilities[0], req_high)
+        ) / 2
+        assert result.missing_capabilities == []
+        assert result.score == pytest.approx(expected)
+        assert result.score > 1.0
+        assert len(find_best_matches(job, [worker], min_score=1.0)) == 1
+
+    def test_duplicate_worker_capability_names_picks_matching_one(self):
+        job = Job(
+            id="j1",
+            name="train",
+            required_capabilities=[Capability(name="gpu", value="nvidia-h100")],
+        )
+        for caps in (
+            [Capability(name="gpu", value="nvidia-h100"), Capability(name="gpu", value="nvidia-a100")],
+            [Capability(name="gpu", value="nvidia-a100"), Capability(name="gpu", value="nvidia-h100")],
+        ):
+            worker = Worker(id="w1", capabilities=caps)
+            result = score_job_worker_match(job, worker)
+            assert result.score == 1.0
+            assert result.matched_capabilities == ["gpu"]
+            assert result.missing_capabilities == []
+
 
 class TestFindBestMatches:
     """Tests for find_best_matches ranking function."""

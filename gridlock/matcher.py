@@ -95,27 +95,24 @@ def score_job_worker_match(job: Job, worker: Worker) -> MatchResult:
             missing_capabilities=[],
         )
 
-    worker_caps = {cap.name: cap for cap in worker.capabilities}
     scores: dict[str, float] = {}
+    req_scores: list[float] = []
     matched: list[str] = []
     missing: list[str] = []
 
     for req in job.required_capabilities:
-        worker_cap = worker_caps.get(req.name)
-        if worker_cap is None:
-            scores[req.name] = 0.0
-            missing.append(req.name)
-            continue
-
-        score = _score_capability_match(worker_cap, req)
+        candidates = [cap for cap in worker.capabilities if cap.name == req.name]
+        score = max((_score_capability_match(cap, req) for cap in candidates), default=0.0)
         scores[req.name] = score
+        req_scores.append(score)
         if score > 0.0:
-            matched.append(req.name)
-        else:
+            if req.name not in matched:
+                matched.append(req.name)
+        elif req.name not in missing:
             missing.append(req.name)
 
     # Average score across all required capabilities
-    avg_score = sum(scores.values()) / len(job.required_capabilities) if scores else 1.0
+    avg_score = sum(req_scores) / len(job.required_capabilities) if req_scores else 1.0
 
     return MatchResult(
         worker_id=worker.id,

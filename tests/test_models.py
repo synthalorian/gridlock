@@ -179,6 +179,19 @@ class TestJob:
         )
         assert not job.can_run_on(worker)
 
+    def test_can_run_on_duplicate_worker_capability_names(self):
+        job = Job(
+            id="j1",
+            name="train",
+            required_capabilities=[Capability(name="gpu", value="nvidia-h100")],
+        )
+        for caps in (
+            [Capability(name="gpu", value="nvidia-h100"), Capability(name="gpu", value="nvidia-a100")],
+            [Capability(name="gpu", value="nvidia-a100"), Capability(name="gpu", value="nvidia-h100")],
+        ):
+            worker = Worker(id="w1", capabilities=caps)
+            assert job.can_run_on(worker)
+
     def test_job_status_enum(self):
         job = Job(id="j1", name="test", status=JobStatus.RUNNING)
         assert job.status == JobStatus.RUNNING
