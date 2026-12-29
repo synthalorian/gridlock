@@ -69,6 +69,62 @@ class TestJobs:
         assert response.status_code == 404
         assert response.json()["detail"] == "Job not found"
 
+    def test_create_job_invalid_bounds_return_422(self):
+        for extra in (
+            {"priority": -1},
+            {"priority": 101},
+            {"max_retries": -1},
+            {"retry_delay_seconds": -1},
+        ):
+            response = client.post("/jobs", json={"name": "train-model", **extra})
+            assert response.status_code == 422, extra
+        assert client.get("/jobs").json() == []
+
+    def test_create_job_boundary_values_accepted(self):
+        response = client.post(
+            "/jobs",
+            json={"name": "train-model", "priority": 100, "max_retries": 0, "retry_delay_seconds": 0},
+        )
+        assert response.status_code == 201
+
+    def test_create_job_id_does_not_collide_after_delete(self):
+        ids = [client.post("/jobs", json={"name": f"job-name-{i}"}).json()["id"] for i in range(3)]
+        client.post("/workers", json={"id": "worker-1"})
+        dispatch_resp = client.post(f"/jobs/{ids[2]}/dispatch", json={"worker_id": "worker-1"})
+        assert dispatch_resp.status_code == 200
+
+        assert rb.delete_job(ids[0]) is True
+        response = client.post("/jobs", json={"name": "new-job"})
+        assert response.status_code == 201
+        new_id = response.json()["id"]
+        assert new_id not in ids
+
+        jobs = client.get("/jobs").json()
+        assert len(jobs) == 3
+        third = client.get(f"/jobs/{ids[2]}").json()
+        assert third["name"] == "job-name-2"
+        assert third["status"] == "running"
+
+    def test_dead_letter_endpoint_returns_failed_jobs(self):
+        empty = client.get("/jobs/dead-letter")
+        assert empty.status_code == 200
+        assert empty.json() == []
+
+        client.post("/workers", json={"id": "worker-1"})
+        create_resp = client.post("/jobs", json={"name": "train", "max_retries": 0})
+        job_id = create_resp.json()["id"]
+        client.post(f"/jobs/{job_id}/dispatch", json={"worker_id": "worker-1"})
+        fail_resp = client.post(f"/jobs/{job_id}/fail", json={"error": "boom"})
+        assert fail_resp.json()["status"] == "failed"
+
+        dlq = client.get("/jobs/dead-letter")
+        assert dlq.status_code == 200
+        assert [j["id"] for j in dlq.json()] == [job_id]
+
+        retry_resp = client.post(f"/jobs/{job_id}/retry")
+        assert retry_resp.status_code == 200
+        assert client.get("/jobs/dead-letter").json() == []
+
 
 class TestWorkers:
     """Worker endpoint tests."""

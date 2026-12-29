@@ -68,9 +68,9 @@ class CreateJobRequest(BaseModel):
     name: str
     payload: dict | None = None
     required_capabilities: list[Capability] | None = None
-    priority: int = 0
-    max_retries: int = 0
-    retry_delay_seconds: int = 1
+    priority: int = Field(default=0, ge=0, le=100)
+    max_retries: int = Field(default=0, ge=0)
+    retry_delay_seconds: int = Field(default=1, ge=0)
 
 
 class CreateWorkerRequest(BaseModel):
@@ -115,7 +115,11 @@ async def health() -> dict[str, str]:
 @app.post("/jobs", response_model=Job, status_code=201)
 async def create_job(request: CreateJobRequest) -> Job:
     """Submit a new job to the queue."""
-    job_id = f"job-{len(rb.list_jobs()) + 1}"
+    seq = len(rb.list_jobs()) + 1
+    job_id = f"job-{seq}"
+    while rb.get_job(job_id) is not None:
+        seq += 1
+        job_id = f"job-{seq}"
     job = Job(
         id=job_id,
         name=request.name,
@@ -133,6 +137,12 @@ async def create_job(request: CreateJobRequest) -> Job:
 async def list_jobs() -> list[Job]:
     """List all jobs."""
     return rb.list_jobs()
+
+
+@app.get("/jobs/dead-letter", response_model=list[Job])
+async def list_dead_letter_jobs() -> list[Job]:
+    """List all jobs currently in the dead letter queue."""
+    return rb.list_dead_letter_jobs()
 
 
 @app.get("/jobs/{job_id}", response_model=Job)
@@ -219,12 +229,6 @@ async def cancel_job(job_id: str) -> Job:
     if cancelled is None:
         raise HTTPException(status_code=409, detail="Failed to cancel job")
     return cancelled
-
-
-@app.get("/jobs/dead-letter", response_model=list[Job])
-async def list_dead_letter_jobs() -> list[Job]:
-    """List all jobs currently in the dead letter queue."""
-    return rb.list_dead_letter_jobs()
 
 
 @app.post("/jobs/{job_id}/retry", response_model=Job)
