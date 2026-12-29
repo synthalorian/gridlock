@@ -1,13 +1,16 @@
 """Gridlock FastAPI application."""
 
 import asyncio
+import math
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Any
 
 from gridlock.models import Capability, Job, JobStatus, ProgressUpdate, Worker, WorkerStatus
@@ -62,6 +65,32 @@ async def root() -> FileResponse:
     return FileResponse(_static_dir / "index.html")
 
 
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(_json_safe(exc.errors()))})
+
+
+def _ensure_finite_numbers(value: Any) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("numbers must be finite (no NaN or Infinity)")
+    if isinstance(value, dict):
+        for item in value.values():
+            _ensure_finite_numbers(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _ensure_finite_numbers(item)
+
+
 class CreateJobRequest(BaseModel):
     """Request body for creating a new job."""
 
@@ -71,6 +100,12 @@ class CreateJobRequest(BaseModel):
     priority: int = Field(default=0, ge=0, le=100)
     max_retries: int = Field(default=0, ge=0)
     retry_delay_seconds: int = Field(default=1, ge=0)
+
+    @field_validator("payload")
+    @classmethod
+    def _validate_payload(cls, v: dict | None) -> dict | None:
+        _ensure_finite_numbers(v)
+        return v
 
 
 class CreateWorkerRequest(BaseModel):
@@ -91,6 +126,12 @@ class CompleteJobRequest(BaseModel):
 
     result: dict[str, Any] | None = None
 
+    @field_validator("result")
+    @classmethod
+    def _validate_result(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        _ensure_finite_numbers(v)
+        return v
+
 
 class FailJobRequest(BaseModel):
     """Request body for failing a job."""
@@ -104,6 +145,12 @@ class ProgressUpdateRequest(BaseModel):
     progress: float = Field(..., ge=0.0, le=100.0)
     message: str | None = None
     metadata: dict[str, Any] | None = None
+
+    @field_validator("metadata")
+    @classmethod
+    def _validate_metadata(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        _ensure_finite_numbers(v)
+        return v
 
 
 @app.get("/health")
@@ -364,7 +411,7 @@ async def match_job(job_id: str) -> dict:
 
 
 @app.get("/match/{job_id}/ranked")
-async def match_job_ranked(job_id: str, min_score: float = 0.0) -> dict:
+async def match_job_ranked(job_id: str, min_score: float = Query(default=0.0, allow_inf_nan=False)) -> dict:
     """Find workers ranked by match quality score.
 
     Query param `min_score` filters out workers below that threshold (default 0.0).

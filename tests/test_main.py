@@ -1023,3 +1023,69 @@ class TestProgressStreaming:
             ws.send_text("ping")
             response = ws.receive_text()
             assert response == "pong"
+
+
+class TestNonFiniteInputValidation:
+    """Non-finite numbers (NaN, Infinity) must return 422 and never corrupt data."""
+
+    def test_non_finite_numbers_return_422(self):
+        job_id = client.post("/jobs", json={"name": "job"}).json()["id"]
+
+        cases = [
+            ("/jobs", b'{"name":"x","priority":NaN}'),
+            ("/jobs", b'{"name":"x","priority":Infinity}'),
+            ("/jobs", b'{"name":"x","max_retries":-Infinity}'),
+            ("/jobs", b'{"name":"x","required_capabilities":[{"name":"gpu","value":NaN}]}'),
+            ("/workers", b'{"id":NaN}'),
+            (f"/jobs/{job_id}/progress", b'{"progress":NaN}'),
+            (f"/jobs/{job_id}/progress", b'{"progress":Infinity}'),
+            (f"/jobs/{job_id}/progress", b'{"progress":-Infinity}'),
+        ]
+        for url, body in cases:
+            response = client.post(url, content=body, headers={"content-type": "application/json"})
+            assert response.status_code == 422, (url, body, response.text)
+            assert isinstance(response.json()["detail"], list)
+
+        jobs = client.get("/jobs").json()
+        assert len(jobs) == 1
+        assert jobs[0]["progress"] == 0.0
+
+    def test_non_finite_in_dict_fields_rejected_without_corruption(self):
+        bad_payload = client.post(
+            "/jobs",
+            content=b'{"name":"x","payload":{"items":[1,{"v":NaN}]}}',
+            headers={"content-type": "application/json"},
+        )
+        assert bad_payload.status_code == 422
+        assert client.get("/jobs").json() == []
+
+        client.post("/workers", json={"id": "worker-1"})
+        job_id = client.post("/jobs", json={"name": "job"}).json()["id"]
+        client.post(f"/jobs/{job_id}/dispatch", json={"worker_id": "worker-1"})
+
+        bad_meta = client.post(
+            f"/jobs/{job_id}/progress",
+            content=b'{"progress":25,"metadata":{"ratio":Infinity}}',
+            headers={"content-type": "application/json"},
+        )
+        assert bad_meta.status_code == 422
+        assert client.get(f"/jobs/{job_id}").json()["progress"] == 0.0
+
+        bad_result = client.post(
+            f"/jobs/{job_id}/complete",
+            content=b'{"result":{"loss":NaN}}',
+            headers={"content-type": "application/json"},
+        )
+        assert bad_result.status_code == 422
+        assert client.get(f"/jobs/{job_id}").json()["status"] == "running"
+
+        ok = client.post(f"/jobs/{job_id}/complete", json={"result": {"loss": 0.25}})
+        assert ok.status_code == 200
+        assert ok.json()["result"] == {"loss": 0.25}
+
+    def test_ranked_match_rejects_non_finite_min_score(self):
+        job_id = client.post("/jobs", json={"name": "job"}).json()["id"]
+        for value in ("nan", "inf", "-inf"):
+            response = client.get(f"/match/{job_id}/ranked", params={"min_score": value})
+            assert response.status_code == 422, value
+        assert client.get(f"/match/{job_id}/ranked", params={"min_score": 0.5}).status_code == 200
