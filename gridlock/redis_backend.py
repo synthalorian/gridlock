@@ -45,13 +45,8 @@ def _dlq_key() -> str:
 # ---------------------------------------------------------------------------
 
 def create_job(job: Job) -> Job:
-    """Store a job in Redis and add it to the pending queue if status is pending."""
-    r = get_redis()
-    job_json = job.model_dump_json()
-    r.set(_job_key(job.id), job_json)
-    if job.status == JobStatus.PENDING:
-        r.zadd("gridlock:jobs:pending", {job.id: -job.priority})
-    return job
+    """Store a job in Redis and index it under its current status."""
+    return update_job(job)
 
 
 def get_job(job_id: str) -> Job | None:
@@ -117,6 +112,7 @@ def delete_job(job_id: str) -> bool:
     r.srem("gridlock:jobs:failed", job_id)
     r.srem("gridlock:jobs:cancelled", job_id)
     r.srem(_dlq_key(), job_id)
+    r.lrem("gridlock:queue:fifo", 0, job_id)
     return deleted > 0
 
 
@@ -129,7 +125,7 @@ def get_pending_jobs() -> list[Job]:
     jobs = []
     for job_id in job_ids:
         job = get_job(job_id)
-        if job is not None:
+        if job is not None and job.status == JobStatus.PENDING:
             jobs.append(job)
     return jobs
 
@@ -574,7 +570,7 @@ def list_dead_letter_jobs() -> list[Job]:
     jobs = []
     for job_id in job_ids:
         job = get_job(job_id)
-        if job is not None:
+        if job is not None and job.status == JobStatus.FAILED:
             jobs.append(job)
     return jobs
 

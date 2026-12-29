@@ -78,6 +78,40 @@ class TestJobOperations:
         rb.update_job(job)
         assert rb.get_pending_jobs() == []
 
+    def test_create_job_overwrite_updates_status_indexes(self):
+        rb.create_job(Job(id="job-1", name="test", priority=5))
+        assert [j.id for j in rb.get_pending_jobs()] == ["job-1"]
+
+        rb.create_job(Job(id="job-1", name="test", status=JobStatus.FAILED))
+        assert rb.get_pending_jobs() == []
+        assert [j.id for j in rb.list_dead_letter_jobs()] == ["job-1"]
+
+        rb.create_job(Job(id="job-1", name="test", status=JobStatus.PENDING))
+        assert [j.id for j in rb.get_pending_jobs()] == ["job-1"]
+        assert rb.list_dead_letter_jobs() == []
+
+    def test_status_queries_ignore_stale_index_entries(self):
+        rb.create_job(Job(id="job-1", name="done", status=JobStatus.COMPLETED))
+        r = rb.get_redis()
+        r.zadd("gridlock:jobs:pending", {"job-1": 0})
+        r.sadd("gridlock:jobs:dlq", "job-1")
+
+        assert rb.get_pending_jobs() == []
+        assert rb.list_dead_letter_jobs() == []
+
+    def test_delete_job_removes_from_fifo_queue(self):
+        rb.create_job(Job(id="job-1", name="first"))
+        rb.create_job(Job(id="job-2", name="second"))
+        rb.enqueue_job("job-1")
+        rb.enqueue_job("job-2")
+        rb.enqueue_job("job-1")
+
+        assert rb.delete_job("job-1") is True
+        assert rb.get_queue_length() == 1
+        assert rb.get_queue_contents() == ["job-2"]
+        assert rb.dequeue_job() == "job-2"
+        assert rb.dequeue_job() is None
+
 
 class TestWorkerOperations:
     """Worker CRUD operations via Redis backend."""
