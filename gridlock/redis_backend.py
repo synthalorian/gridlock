@@ -325,6 +325,8 @@ def dispatch_job(job_id: str, worker_id: str) -> Job | None:
     job.status = JobStatus.RUNNING
     job.worker_id = worker_id
     job.started_at = datetime.now(UTC)
+    job.error = None
+    job.next_retry_at = None
     update_job(job)
 
     worker.status = WorkerStatus.BUSY
@@ -557,7 +559,10 @@ def retry_failed_job(job_id: str) -> Job | None:
     job.status = JobStatus.PENDING
     job.retry_count = 0
     job.next_retry_at = None
+    job.started_at = None
     job.completed_at = None
+    job.worker_id = None
+    job.progress = 0.0
     job.error = None
     update_job(job)
     return job

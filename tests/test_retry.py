@@ -225,6 +225,39 @@ class TestDispatchRetryTiming:
         assert result is not None
         assert result.status == JobStatus.RUNNING
 
+    def test_retry_dispatch_clears_previous_error_and_backoff(self):
+        rb.create_worker(Worker(id="worker-1"))
+        rb.create_job(Job(
+            id="job-1",
+            name="train",
+            max_retries=1,
+            retry_delay_seconds=0,
+        ))
+        assert rb.dispatch_job("job-1", "worker-1") is not None
+        rb.update_job_progress("job-1", 45.0)
+
+        failed = rb.fail_job("job-1", error="temporary")
+        assert failed is not None
+        assert failed.status == JobStatus.PENDING
+        assert failed.error == "temporary"
+        assert failed.next_retry_at is not None
+
+        running = rb.dispatch_job("job-1", "worker-1")
+        assert running is not None
+        assert running.status == JobStatus.RUNNING
+        assert running.error is None
+        assert running.next_retry_at is None
+
+        completed = rb.complete_job("job-1", result={"ok": True})
+        assert completed is not None
+        stored = rb.get_job("job-1")
+        assert stored is not None
+        assert stored.status == JobStatus.COMPLETED
+        assert stored.error is None
+        assert stored.next_retry_at is None
+        assert stored.errors == ["temporary"]
+        assert stored.retry_count == 1
+
     def test_get_next_dispatchable_job_skips_future_retries(self):
         worker = Worker(id="worker-1", capabilities=[Capability(name="gpu", value="nvidia-a100")])
         rb.create_worker(worker)
@@ -318,6 +351,27 @@ class TestDeadLetterQueue:
 
         dlq = rb.list_dead_letter_jobs()
         assert not any(j.id == "job-failed" for j in dlq)
+
+    def test_retry_failed_job_resets_progress_assignment_and_started_at(self):
+        rb.create_worker(Worker(id="worker-1"))
+        rb.create_job(Job(
+            id="job-failed",
+            name="failed",
+            max_retries=0,
+        ))
+        rb.dispatch_job("job-failed", "worker-1")
+        rb.update_job_progress("job-failed", 60.0)
+        failed = rb.fail_job("job-failed", error="boom")
+        assert failed is not None and failed.status == JobStatus.FAILED
+
+        result = rb.retry_failed_job("job-failed")
+        assert result is not None
+        assert result.status == JobStatus.PENDING
+        assert result.progress == 0.0
+        assert result.started_at is None
+        assert result.completed_at is None
+        assert result.worker_id is None
+        assert result.error is None
 
     def test_retry_failed_job_not_failed_returns_none(self):
         rb.create_job(Job(id="job-pending", name="pending", status=JobStatus.PENDING))
