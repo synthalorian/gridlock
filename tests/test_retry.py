@@ -127,6 +127,72 @@ class TestRetryLogic:
         rb.create_job(job)
         assert rb.fail_job("job-1") is None
 
+    def test_retry_backoff_capped_at_max_delay(self):
+        worker = Worker(id="worker-1")
+        rb.create_worker(worker)
+        job = Job(
+            id="job-1",
+            name="train",
+            status=JobStatus.RUNNING,
+            worker_id="worker-1",
+            max_retries=5,
+            retry_delay_seconds=rb.MAX_RETRY_DELAY_SECONDS * 4,
+        )
+        rb.create_job(job)
+
+        before = datetime.now(UTC)
+        result = rb.fail_job("job-1", error="err")
+        after = datetime.now(UTC)
+        assert result is not None
+        assert result.status == JobStatus.PENDING
+        cap = timedelta(seconds=rb.MAX_RETRY_DELAY_SECONDS)
+        assert before + cap <= result.next_retry_at <= after + cap
+
+    def test_retry_backoff_high_attempt_and_delay_do_not_overflow(self):
+        worker = Worker(id="worker-1")
+        rb.create_worker(worker)
+        job = Job(
+            id="job-1",
+            name="train",
+            status=JobStatus.RUNNING,
+            worker_id="worker-1",
+            retry_count=60,
+            max_retries=100,
+            retry_delay_seconds=3600,
+        )
+        rb.create_job(job)
+
+        before = datetime.now(UTC)
+        result = rb.fail_job("job-1", error="err")
+        after = datetime.now(UTC)
+        assert result is not None
+        assert result.status == JobStatus.PENDING
+        assert result.retry_count == 61
+        cap = timedelta(seconds=rb.MAX_RETRY_DELAY_SECONDS)
+        assert before + cap <= result.next_retry_at <= after + cap
+        assert rb.get_job("job-1").status == JobStatus.PENDING
+
+    def test_retry_backoff_huge_base_delay_does_not_overflow(self):
+        worker = Worker(id="worker-1")
+        rb.create_worker(worker)
+        job = Job(
+            id="job-1",
+            name="train",
+            status=JobStatus.RUNNING,
+            worker_id="worker-1",
+            max_retries=1,
+            retry_delay_seconds=10**20,
+        )
+        rb.create_job(job)
+
+        before = datetime.now(UTC)
+        result = rb.fail_job("job-1", error="err")
+        after = datetime.now(UTC)
+        assert result is not None
+        assert result.status == JobStatus.PENDING
+        cap = timedelta(seconds=rb.MAX_RETRY_DELAY_SECONDS)
+        assert before + cap <= result.next_retry_at <= after + cap
+
 
 class TestDispatchRetryTiming:
     """Dispatch timing for jobs awaiting retry tests."""

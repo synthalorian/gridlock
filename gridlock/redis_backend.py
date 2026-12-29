@@ -388,7 +388,8 @@ def fail_job(job_id: str, error: str | None = None) -> Job | None:
         job.started_at = None
         job.completed_at = None
         job.progress = 0.0
-        backoff = job.retry_delay_seconds * (2 ** (job.retry_count - 1))
+        exponent = min(max(job.retry_count - 1, 0), 52)
+        backoff = min(job.retry_delay_seconds * (2 ** exponent), max(MAX_RETRY_DELAY_SECONDS, 0))
         job.next_retry_at = datetime.now(UTC) + timedelta(seconds=backoff)
         update_job(job)
         return job
