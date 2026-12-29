@@ -69,6 +69,12 @@ class TestCapability:
         job_req = Capability(name="temperature", value="40", operator="lte")
         assert worker_cap.matches(job_req)
 
+    def test_matches_nan_value_falls_back_to_string_comparison(self):
+        worker_cap = Capability(name="tag", value="nan")
+        assert worker_cap.matches(Capability(name="tag", value="nan", operator="eq")) is True
+        assert worker_cap.matches(Capability(name="tag", value="nan", operator="neq")) is False
+        assert worker_cap.matches(Capability(name="tag", value="nan", operator="gt")) is False
+
 
 class TestWorker:
     """Worker model tests."""

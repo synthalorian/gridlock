@@ -4,6 +4,7 @@ Builds a bipartite compatibility graph between jobs and workers,
 with edge weights representing match quality scores.
 """
 
+import math
 from dataclasses import dataclass, field
 
 from gridlock.models import Capability, Job, Worker
@@ -41,6 +42,8 @@ def _score_capability_match(worker_cap: Capability, job_req: Capability) -> floa
     try:
         worker_val = float(worker_cap.value)
         req_val = float(job_req.value)
+        if math.isnan(worker_val) or math.isnan(req_val):
+            raise ValueError
     except ValueError:
         # String comparison
         if job_req.operator == "eq":
@@ -72,6 +75,8 @@ def _capacity_bonus(worker_val: float, req_val: float) -> float:
     if req_val == 0:
         return 1.0
     ratio = worker_val / req_val
+    if math.isnan(ratio):
+        return 1.0
     # Base 1.0 + bonus capped at 0.5
     bonus = min((ratio - 1.0) * 0.5, 0.5)
     return 1.0 + max(bonus, 0.0)

@@ -1,5 +1,6 @@
 """Pydantic models for Gridlock distributed task queue."""
 
+import math
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
@@ -59,6 +60,8 @@ class Capability(BaseModel):
         try:
             self_val = float(self.value)
             other_val = float(other.value)
+            if math.isnan(self_val) or math.isnan(other_val):
+                raise ValueError
             ops = {
                 "eq": lambda a, b: a == b,
                 "neq": lambda a, b: a != b,

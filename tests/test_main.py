@@ -1089,3 +1089,38 @@ class TestNonFiniteInputValidation:
             response = client.get(f"/match/{job_id}/ranked", params={"min_score": value})
             assert response.status_code == 422, value
         assert client.get(f"/match/{job_id}/ranked", params={"min_score": 0.5}).status_code == 200
+
+
+class TestNonFiniteCapabilityMatching:
+    """Capability matching endpoints and dispatch agree for NaN/Inf strings."""
+
+    def test_inf_requirement_consistent_across_endpoints_and_auto_dispatch(self):
+        client.post("/workers", json={"id": "w-inf", "capabilities": [{"name": "mem", "value": "inf"}]})
+        job_id = client.post(
+            "/jobs",
+            json={"name": "big", "required_capabilities": [{"name": "mem", "value": "inf", "operator": "gte"}]},
+        ).json()["id"]
+
+        assert client.get(f"/match/{job_id}").json()["match_count"] == 1
+        ranked = client.get(f"/match/{job_id}/ranked")
+        assert ranked.status_code == 200
+        assert ranked.json()["match_count"] == 1
+        assert ranked.json()["matches"][0]["score"] == 1.0
+
+        graph = client.get("/graph/compatibility").json()
+        assert {"job_id": job_id, "worker_id": "w-inf", "score": 1.0} in graph["edges"]
+
+        dispatched = client.post(f"/jobs/{job_id}/dispatch", json={})
+        assert dispatched.status_code == 200
+        assert dispatched.json()["worker_id"] == "w-inf"
+        assert dispatched.json()["status"] == "running"
+
+    def test_nan_string_equality_consistent_across_matching_endpoints(self):
+        client.post("/workers", json={"id": "w-nan", "capabilities": [{"name": "tag", "value": "nan"}]})
+        job_id = client.post(
+            "/jobs",
+            json={"name": "tag-job", "required_capabilities": [{"name": "tag", "value": "nan", "operator": "eq"}]},
+        ).json()["id"]
+
+        assert client.get(f"/match/{job_id}").json()["match_count"] == 1
+        assert client.get(f"/match/{job_id}/ranked").json()["match_count"] == 1

@@ -96,6 +96,32 @@ class TestScoreCapabilityMatch:
         job_req = Capability(name="arch", value="x86_64", operator="gt")
         assert _score_capability_match(worker_cap, job_req) == 0.0
 
+    def test_nan_value_scores_agree_with_string_matching(self):
+        worker_cap = Capability(name="tag", value="nan")
+        assert _score_capability_match(worker_cap, Capability(name="tag", value="nan", operator="eq")) == 1.0
+        assert _score_capability_match(worker_cap, Capability(name="tag", value="nan", operator="neq")) == 0.0
+        assert _score_capability_match(worker_cap, Capability(name="tag", value="nan", operator="gt")) == 0.0
+
+        worker = Worker(id="w1", capabilities=[worker_cap])
+        eq_job = Job(id="j1", name="eq", required_capabilities=[Capability(name="tag", value="nan", operator="eq")])
+        neq_job = Job(id="j2", name="neq", required_capabilities=[Capability(name="tag", value="nan", operator="neq")])
+        assert eq_job.can_run_on(worker) is True
+        assert len(find_best_matches(eq_job, [worker])) == 1
+        assert neq_job.can_run_on(worker) is False
+        assert find_best_matches(neq_job, [worker]) == []
+
+    def test_infinite_values_produce_finite_score(self):
+        import math
+
+        worker = Worker(id="w1", capabilities=[Capability(name="mem", value="inf")])
+        job = Job(id="j1", name="big", required_capabilities=[Capability(name="mem", value="inf", operator="gte")])
+        result = score_job_worker_match(job, worker)
+        assert math.isfinite(result.score)
+        assert result.score == 1.0
+        assert result.missing_capabilities == []
+        assert job.can_run_on(worker) is True
+        assert len(find_best_matches(job, [worker])) == 1
+
 
 class TestCapacityBonus:
     """Unit tests for _capacity_bonus."""
